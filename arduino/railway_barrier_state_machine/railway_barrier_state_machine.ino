@@ -1,138 +1,212 @@
 #include <Servo.h>
 
-const int trigPin = 9;
-const int echoPin = 10;
+// Made by YacoR
 
-const int ledVerde = 2;
-const int ledAmarillo = 3;
-const int ledRojo = 4;
+const int emergencyButtonPin = 10;
+const int buzzerPin = 9;
 
-const int pinServo = 6;
-const int BARRERA_ARRIBA = 0;
-const int BARRERA_ABAJO = 90;
+const int triggerPin = 7;
+const int echoPin = 6;
 
-const int DISTANCIA_TREN = 20;
+const int greenLedPin = 2;
+const int yellowLedPin = 3;
+const int redLedPin = 4;
 
-const unsigned long TIEMPO_ALERTA = 2000;
-const unsigned long TIEMPO_BAJADA = 3000;
-const unsigned long TIEMPO_SUBIDA = 3000;
+const int servoPin = 8;
 
-enum Estado {
-  LIBRE,
-  ALERTA,
-  BARRERA_BAJANDO,
-  TREN_PASANDO,
-  BARRERA_SUBIENDO
+const int TRAIN_DISTANCE_CM = 50;
+
+const int BARRIER_UP = 0;
+const int BARRIER_DOWN = 90;
+
+Servo barrierServo;
+
+enum CrossingState {
+  FREE,
+  ALERT,
+  BARRIER_LOWERING,
+  TRAIN_PASSING,
+  BARRIER_RAISING,
+  EMERGENCY
 };
 
-Servo barrera;
-Estado estado = LIBRE;
-unsigned long tiempoEstado = 0;
+CrossingState state = FREE;
+
+unsigned long stateStartTime = 0;
+
+const unsigned long ALERT_TIME = 2000;
+const unsigned long LOWERING_TIME = 3000;
+const unsigned long RAISING_TIME = 3000;
+
+unsigned long buzzerTime = 0;
+bool buzzerOn = false;
+
+const unsigned long BUZZER_INTERVAL = 300;
+const int BUZZER_FREQUENCY = 1000;
 
 void setup() {
-  pinMode(trigPin, OUTPUT);
+  pinMode(triggerPin, OUTPUT);
   pinMode(echoPin, INPUT);
 
-  pinMode(ledVerde, OUTPUT);
-  pinMode(ledAmarillo, OUTPUT);
-  pinMode(ledRojo, OUTPUT);
+  pinMode(greenLedPin, OUTPUT);
+  pinMode(yellowLedPin, OUTPUT);
+  pinMode(redLedPin, OUTPUT);
 
-  barrera.attach(pinServo);
-  barrera.write(BARRERA_ARRIBA);
+  pinMode(buzzerPin, OUTPUT);
+
+  pinMode(emergencyButtonPin, INPUT);
+
+  barrierServo.attach(servoPin);
+  barrierServo.write(BARRIER_UP);
 }
 
 void loop() {
-  int distancia = medirDistancia();
+  int distance = measureDistance();
 
-  bool trenDetectado = distancia > 0 && distancia <= DISTANCIA_TREN;
+  bool trainDetected = distance > 0 && distance <= TRAIN_DISTANCE_CM;
 
-  switch (estado) {
+  checkEmergency();
+  updateState(trainDetected);
+  updateBuzzer();
+}
 
-    case LIBRE:
-      digitalWrite(ledVerde, HIGH);
-      digitalWrite(ledAmarillo, LOW);
-      digitalWrite(ledRojo, LOW);
+void updateState(bool trainDetected) {
+  switch (state) {
 
-      barrera.write(BARRERA_ARRIBA);
+    case FREE:
+      digitalWrite(greenLedPin, HIGH);
+      digitalWrite(yellowLedPin, LOW);
+      digitalWrite(redLedPin, LOW);
 
-      if (trenDetectado) {
-        estado = ALERTA;
-        tiempoEstado = millis();
+      barrierServo.write(BARRIER_UP);
+
+      if (trainDetected) {
+        state = ALERT;
+        stateStartTime = millis();
       }
 
       break;
 
-    case ALERTA:
-      digitalWrite(ledVerde, LOW);
-      digitalWrite(ledAmarillo, HIGH);
-      digitalWrite(ledRojo, LOW);
+    case ALERT:
+      digitalWrite(greenLedPin, LOW);
+      digitalWrite(yellowLedPin, HIGH);
+      digitalWrite(redLedPin, LOW);
 
-      barrera.write(BARRERA_ARRIBA);
+      barrierServo.write(BARRIER_UP);
 
-      if (millis() - tiempoEstado >= TIEMPO_ALERTA) {
-        estado = BARRERA_BAJANDO;
-        tiempoEstado = millis();
+      if (!trainDetected) {
+        state = FREE;
+      }
+      else if (millis() - stateStartTime >= ALERT_TIME) {
+        state = BARRIER_LOWERING;
+        stateStartTime = millis();
       }
 
       break;
 
-    case BARRERA_BAJANDO:
-      digitalWrite(ledVerde, LOW);
-      digitalWrite(ledAmarillo, LOW);
-      digitalWrite(ledRojo, HIGH);
+    case BARRIER_LOWERING:
+      digitalWrite(greenLedPin, LOW);
+      digitalWrite(yellowLedPin, LOW);
+      digitalWrite(redLedPin, HIGH);
 
-      barrera.write(BARRERA_ABAJO);
+      barrierServo.write(BARRIER_DOWN);
 
-      if (millis() - tiempoEstado >= TIEMPO_BAJADA) {
-        estado = TREN_PASANDO;
+      if (millis() - stateStartTime >= LOWERING_TIME) {
+        state = TRAIN_PASSING;
       }
 
       break;
 
-    case TREN_PASANDO:
-      digitalWrite(ledVerde, LOW);
-      digitalWrite(ledAmarillo, LOW);
-      digitalWrite(ledRojo, HIGH);
+    case TRAIN_PASSING:
+      digitalWrite(greenLedPin, LOW);
+      digitalWrite(yellowLedPin, LOW);
+      digitalWrite(redLedPin, HIGH);
 
-      barrera.write(BARRERA_ABAJO);
+      barrierServo.write(BARRIER_DOWN);
 
-      if (!trenDetectado) {
-        estado = BARRERA_SUBIENDO;
-        tiempoEstado = millis();
+      if (!trainDetected) {
+        state = BARRIER_RAISING;
+        stateStartTime = millis();
       }
 
       break;
 
-    case BARRERA_SUBIENDO:
-      digitalWrite(ledVerde, LOW);
-      digitalWrite(ledAmarillo, LOW);
-      digitalWrite(ledRojo, HIGH);
+    case BARRIER_RAISING:
+      digitalWrite(greenLedPin, LOW);
+      digitalWrite(yellowLedPin, HIGH);
+      digitalWrite(redLedPin, LOW);
 
-      barrera.write(BARRERA_ARRIBA);
+      barrierServo.write(BARRIER_UP);
 
-      if (millis() - tiempoEstado >= TIEMPO_SUBIDA) {
-        estado = LIBRE;
+      if (millis() - stateStartTime >= RAISING_TIME) {
+        state = FREE;
+      }
+
+      break;
+
+    case EMERGENCY:
+      digitalWrite(greenLedPin, LOW);
+      digitalWrite(yellowLedPin, LOW);
+      digitalWrite(redLedPin, HIGH);
+
+      barrierServo.write(BARRIER_DOWN);
+
+      if (digitalRead(emergencyButtonPin) == LOW) {
+        state = FREE;
       }
 
       break;
   }
 }
 
-int medirDistancia() {
-  digitalWrite(trigPin, LOW);
+void updateBuzzer() {
+  bool shouldBeep =
+    state == ALERT ||
+    state == BARRIER_LOWERING ||
+    state == TRAIN_PASSING ||
+    state == EMERGENCY;
+
+  if (!shouldBeep) {
+    noTone(buzzerPin);
+    buzzerOn = false;
+    return;
+  }
+
+  if (millis() - buzzerTime >= BUZZER_INTERVAL) {
+    buzzerTime = millis();
+    buzzerOn = !buzzerOn;
+
+    if (buzzerOn) {
+      tone(buzzerPin, BUZZER_FREQUENCY);
+    } else {
+      noTone(buzzerPin);
+    }
+  }
+}
+
+void checkEmergency() {
+  int emergencyButtonState = digitalRead(emergencyButtonPin);
+
+  if (state != EMERGENCY && emergencyButtonState == HIGH) {
+    state = EMERGENCY;
+  }
+}
+
+int measureDistance() {
+  digitalWrite(triggerPin, LOW);
   delayMicroseconds(2);
 
-  digitalWrite(trigPin, HIGH);
+  digitalWrite(triggerPin, HIGH);
   delayMicroseconds(10);
-  digitalWrite(trigPin, LOW);
+  digitalWrite(triggerPin, LOW);
 
-  long duracion = pulseIn(echoPin, HIGH, 30000);
+  long duration = pulseIn(echoPin, HIGH, 30000);
 
-  if (duracion == 0) {
+  if (duration == 0) {
     return -1;
   }
 
-  int distancia = duracion * 0.034 / 2;
+  int distance = duration * 0.034 / 2;
 
-  return distancia;
+  return distance;
 }
